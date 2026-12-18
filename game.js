@@ -176,7 +176,7 @@ const SHOP_ITEMS = [
     status: (s) => `Tier ${s.sprayTier}`,
   },
   {
-    id: 'spray2nd', label: '2nd Bug Spray Can', price: 130,
+    id: 'spray2nd', label: '2nd Bug Spray Can', price: 60,
     desc: 'A second spray can for the rug. Max 2 cans.',
     avail: (s) => s.sprayOwned < 2,
     buy: (s) => { s.sprayOwned += 1; },
