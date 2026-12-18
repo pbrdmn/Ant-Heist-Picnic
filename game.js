@@ -45,10 +45,11 @@ const FOOD_CENTER = { x: FOOD.x + 0.5, y: FOOD.y + 0.5 };
 
 /* ------------------------------ enemy archetypes ------------------------------ */
 
+// Base speeds in tiles/sec (slower pace so the maze reads clearly).
 const ANT_TYPES = {
-  black: { name: 'Black Garden Ant', hp: 60,  speed: 1.40, stick: 0.45, rock: 0.25, steal: 10 },
-  sugar: { name: 'Sugar Ant (Scout)', hp: 35, speed: 2.10, stick: 0.45, rock: 0.25, steal: 5 },
-  bull:  { name: 'Red Bull Ant',      hp: 180, speed: 0.85, stick: 0.90, rock: 0.50, steal: 25 },
+  black: { name: 'Black Garden Ant', hp: 60,  speed: 1.00, stick: 0.45, rock: 0.25, steal: 10 },
+  sugar: { name: 'Sugar Ant (Scout)', hp: 35, speed: 1.50, stick: 0.45, rock: 0.25, steal: 5 },
+  bull:  { name: 'Red Bull Ant',      hp: 180, speed: 0.60, stick: 0.90, rock: 0.50, steal: 25 },
 };
 
 /* ------------------------------ levels ------------------------------ */
@@ -727,7 +728,13 @@ function shadowOf(key) {
 function buildAtlas() {
   for (const type of ['black', 'sugar', 'bull']) {
     const maps = ANT_MAPS[type === 'bull' ? 'bull' : 'small'];
-    for (let f = 0; f < 2; f++) spr(`ant_${type}_${f}`, () => renderMap(maps[f], ANT_PAL[type]));
+    for (let f = 0; f < 2; f++) {
+      const base = renderMap(maps[f], ANT_PAL[type]);
+      // pre-rendered 90° rotations so ants face their travel direction with
+      // pixel-perfect thread (no ragged arbitrary-angle rotation)
+      atlas.set(`ant_${type}_${f}_0`, base);
+      for (let face = 1; face <= 3; face++) atlas.set(`ant_${type}_${f}_${face}`, rotateSprite(base, face));
+    }
   }
   spr('stick0', buildStickH);
   spr('stick1', buildStickV);
@@ -970,6 +977,7 @@ function spawnAnt(type, marker) {
     carrying: 0,
     slowFactor: 0, slowUntil: 0,
     animT: Math.random() * 2, frame: 0,
+    face: 2, // 0=N 1=E 2=S 3=W (dominant travel axis)
     lastTile: null,
     dead: false,
   };
@@ -1001,7 +1009,7 @@ function killAnt(ant) {
   if (ant.dead) return;
   ant.dead = true;
   if (ant.carrying) dropCrumb(ant);
-  addEffect({ kind: 'death', key: `ant_${ant.type}_0`, x: ant.x, y: ant.y, carrying: ant.carrying, t: 0, dur: 0.4 });
+  addEffect({ kind: 'death', key: `ant_${ant.type}_${ant.frame}_${ant.face}`, x: ant.x, y: ant.y, carrying: ant.carrying, t: 0, dur: 0.4 });
   const i = G.ants.indexOf(ant);
   if (i >= 0) G.ants.splice(i, 1);
 }
@@ -1044,6 +1052,7 @@ function updateAnts(dt) {
     if (ant.dead) continue;
     const sp = antSpeed(ant);
     let move = sp * dt;
+    const ox = ant.x, oy = ant.y;
 
     // leg animation cycles with actual movement
     ant.animT += move * 6;
@@ -1118,6 +1127,12 @@ function updateAnts(dt) {
         computeAntPath(ant);
       }
       ant.lastTile = nowTile;
+    }
+
+    // turn to face the dominant axis of travel when the direction changes
+    const mdx = ant.x - ox, mdy = ant.y - oy;
+    if (Math.abs(mdx) + Math.abs(mdy) > 1e-6) {
+      ant.face = Math.abs(mdx) > Math.abs(mdy) ? (mdx > 0 ? 1 : 3) : (mdy > 0 ? 2 : 0);
     }
 
     // record the rug tile the ant first stepped onto — carriers exit here
@@ -1601,7 +1616,7 @@ function renderAnts() {
   const sorted = G.ants.slice().sort((a, b) => a.y - b.y);
   for (const ant of sorted) {
     const climbing = ant.mode === 'CLIMB';
-    const key = `ant_${ant.type}_${ant.frame}`;
+    const key = `ant_${ant.type}_${ant.frame}_${ant.face}`;
     const p = contPx(ant.x, ant.y);
     if (climbing) {
       drawSpr(key, p.x, p.y, { scale: 1.15, shadow: true, shadowAlpha: 0.3, shadowDx: 1, shadowDy: 2 });
