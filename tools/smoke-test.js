@@ -67,6 +67,8 @@ const documentStub = {
     return elCache[sel];
   },
   createElement(tag) { return tag === 'canvas' ? makeCanvasStub() : makeEl(tag); },
+  addEventListener() {},
+  removeEventListener() {},
 };
 
 const raf = { cb: null };

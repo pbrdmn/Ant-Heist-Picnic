@@ -66,7 +66,7 @@
     for (const a of G.ants) if (a.mode === 'CLIMB') sawClimb = true;
   }
   ok(sawClimb, 'sealed-off ants switch to CLIMB');
-  ok(Math.round(G.food) === 20, '8 black ants stole 80% → 20% left (got ' + G.food + ')');
+  ok(foodPct() === 20, '8 black ants stole 80% → 20% left (got ' + foodPct() + ')');
   step(3);
   ok(G.phase === 'setup' && G.waveIndex === 1, 'wave 1 cleared → back to setup before wave 2');
 
@@ -80,20 +80,20 @@
   /* --- per-wave awards: full remaining %, cumulative high-water --- */
   resetSave();
   beginLevel(0);
-  G.food = 90;
+  G.foods[0].left = 90;
   waveAward();
   ok(save.crumbs === 90 && save.waveBank[0] === 90, 'first wave pays full remaining % (90)');
-  G.food = 50;
+  G.foods[0].left = 50;
   waveAward();
   ok(save.crumbs === 140, 'cumulative bank grows: 90 + 50 = 140');
   beginLevel(0);
-  G.food = 90;
+  G.foods[0].left = 90;
   waveAward();
   ok(save.crumbs === 140, 'worse replay banks nothing new');
   beginLevel(0);
-  G.food = 95;
+  G.foods[0].left = 95;
   waveAward();
-  G.food = 60;
+  G.foods[0].left = 60;
   waveAward();
   ok(save.crumbs === 155, 'improved replay pays the cumulative delta (15)');
 
@@ -108,7 +108,7 @@
   ha.escDir = { dx: 0, dy: -1 };
   for (let i = 0; i < 300 && G.ants.length; i++) step(1);
   ok(save.heist === 10, 'heist rises by 10 when a crumb is carried off');
-  G.food = 70;
+  G.foods[0].left = 70;
   endLevel();
   ok(save.heist === 0, 'beating the 0% best reclaims the heist (delta 70 → floor 0)');
 
@@ -153,9 +153,9 @@
   /* --- tongs return a crumb to the plate --- */
   killAnt(relay);
   ok(G.crumbs.length === 1, 'crumb dropped again');
-  G.food = 80;
+  G.foods[0].left = 80;
   const used = useTongs(3, 3);
-  ok(used === true && G.food === 90, 'tongs restore the crumb (+10 food)');
+  ok(used === true && G.foods[0].left === 90, 'tongs restore the crumb (+10 food)');
   ok(G.tongs === 0 && save.tongs === 0, 'tongs charge consumed');
   ok(useTongs(3, 3) === false, 'tongs cannot be used with 0 charges');
 
@@ -216,7 +216,7 @@
   beginLevel(0);
   G.inv.rock = 10;
   placeItem('rock', 4, 2); placeItem('rock', 5, 2); placeItem('rock', 6, 2);
-  const aim = climbAimPoint({ x: 5.5, y: 0.5 }, FOOD_CENTER.x, FOOD_CENTER.y);
+  const aim = climbAimPoint({ x: 5.5, y: 0.5 }, 5.5, 5.5);
   ok(aim.x === 5.5 && aim.y === 3.5, 'climb aim = first open tile beyond the mass (got ' + aim.x + ',' + aim.y + ')');
   const aim2 = climbAimPoint({ x: 5.5, y: 0.5 }, 1.5, 1.5);
   ok(aim2.x === 1.5 && aim2.y === 1.5, 'climb aim = straight at goal when no mass ahead');
@@ -232,7 +232,7 @@
     for (const a of G.ants) if (a.mode === 'CLIMB') climbedBlocked = true;
   }
   ok(climbedBlocked, 'ants climb in when their entry tile is walled');
-  ok(G.food < 100, 'climbing-in ants still reach the food (food ' + G.food + ')');
+  ok(foodPct() < 100, 'climbing-in ants still reach the food (food ' + foodPct() + ')');
 
   /* --- all entries sealed: climb fallback still works --- */
   beginLevel(0);
@@ -247,7 +247,7 @@
     for (const a of G.ants) if (a.mode === 'CLIMB') climbedSealed = true;
   }
   ok(climbedSealed, 'with every entry sealed, ants fall back to climbing');
-  ok(G.food < 100, 'climbing ants still reach the food');
+  ok(foodPct() < 100, 'climbing ants still reach the food');
 
   /* --- open rug: never climb (regression guard) --- */
   beginLevel(0);

@@ -16,6 +16,8 @@
 
 html, body {
   height: 100%;
+  /* kill double-tap zoom / pinch gestures across the UI */
+  touch-action: manipulation;
 }
 
 body {
@@ -125,6 +127,8 @@ body {
 
 #board {
   display: block;
+  /* the board is a game surface: no browser gestures on it */
+  touch-action: none;
   width: min(96vw, calc(100vh - 250px), 720px);
   aspect-ratio: 1 / 1;
   height: auto;

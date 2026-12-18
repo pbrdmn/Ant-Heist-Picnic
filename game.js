@@ -40,8 +40,30 @@ const S = 4;              // canvas pixels per stitch (internal resolution)
 const TILE_PX = ST * S;   // 80 px per tile
 const CANVAS_TILES = 13;  // rug + 1-tile grass border
 const CANVAS_PX = CANVAS_TILES * TILE_PX; // 1040
-const FOOD = { x: 5, y: 5 };
-const FOOD_CENTER = { x: FOOD.x + 0.5, y: FOOD.y + 0.5 };
+// Food plates: a level carries 1, 2 or 3 plates; each plate holds 100 crumbs
+// and shrinks as its own crumbs are bitten off.
+const FOOD_SPOTS = {
+  1: [[5, 5]],
+  2: [[3, 5], [7, 5]],
+  3: [[3, 5], [5, 5], [7, 5]],
+};
+function foodTilesFor(n) { return FOOD_SPOTS[n] || FOOD_SPOTS[1]; }
+function isFoodTile(x, y) { return G.foods.some((f) => f.x === x && f.y === y); }
+function totalFoodLeft() { return G.foods.reduce((s, f) => s + f.left, 0); }
+function foodPct() { return Math.round((100 * totalFoodLeft()) / (G.foods.length * 100)); }
+// Ants head for the plate they can reach soonest (A* steps; euclid + penalty
+// when sealed, so climb targets still make sense).
+function nearestFood(ant) {
+  const sx = clamp(Math.floor(ant.x), 0, GRID - 1), sy = clamp(Math.floor(ant.y), 0, GRID - 1);
+  let best = null, bd = Infinity;
+  for (const f of G.foods) {
+    if (f.left <= 0) continue;
+    const p = findPath(sx, sy, f.x, f.y);
+    const d = p ? p.length : Math.hypot(f.x + 0.5 - ant.x, f.y + 0.5 - ant.y) + 100;
+    if (d < bd) { bd = d; best = f; }
+  }
+  return best || G.foods[0];
+}
 
 /* ------------------------------ enemy archetypes ------------------------------ */
 
@@ -59,7 +81,7 @@ const ANT_TYPES = {
 // mixes so the per-wave crumb bank has to fund upgrades.
 const LEVELS = [
   {
-    name: 'Fairy Bread', edges: ['N'],
+    name: 'Fairy Bread', edges: ['N'], foods: 1,
     pool: { sticks: 5, rocks: 3, leaves: 3 },
     waves: [
       { black: 8 },
@@ -67,7 +89,7 @@ const LEVELS = [
     ],
   },
   {
-    name: 'Iced VoVo', edges: ['N', 'E'],
+    name: 'Iced VoVo', edges: ['N', 'E'], foods: 1,
     pool: { sticks: 6, rocks: 4, leaves: 4 },
     waves: [
       { black: 10, sugar: 4 },
@@ -76,7 +98,7 @@ const LEVELS = [
     ],
   },
   {
-    name: 'Lamington', edges: ['N', 'S'],
+    name: 'Lamington', edges: ['N', 'S'], foods: 1,
     pool: { sticks: 7, rocks: 5, leaves: 4 },
     waves: [
       { black: 14, sugar: 6 },
@@ -86,7 +108,7 @@ const LEVELS = [
     ],
   },
   {
-    name: 'Meat Pie', edges: ['N', 'E', 'W'],
+    name: 'Meat Pie', edges: ['N', 'E', 'W'], foods: 1,
     pool: { sticks: 8, rocks: 6, leaves: 5 },
     waves: [
       { black: 16, sugar: 8 },
@@ -96,13 +118,59 @@ const LEVELS = [
     ],
   },
   {
-    name: 'Pavlova', edges: ['N', 'E', 'S', 'W'],
+    name: 'Pavlova', edges: ['N', 'E', 'S', 'W'], foods: 1,
     pool: { sticks: 10, rocks: 7, leaves: 6 },
     waves: [
       { sugar: 20 },
       { black: 18, bull: 6 },
       { black: 12, sugar: 12, bull: 8 }, // 24 mixed + 8 bull
       { black: 20, sugar: 10, bull: 8 },
+    ],
+  },
+  {
+    name: 'Tim Tam', edges: ['N', 'E'], foods: 2,
+    pool: { sticks: 10, rocks: 7, leaves: 6 },
+    waves: [
+      { black: 16, sugar: 8 },
+      { black: 14, bull: 6 },
+      { black: 18, sugar: 8, bull: 4 },
+    ],
+  },
+  {
+    name: 'Vegemite Roll', edges: ['N', 'E', 'S'], foods: 2,
+    pool: { sticks: 11, rocks: 8, leaves: 6 },
+    waves: [
+      { black: 18, sugar: 8 },
+      { black: 16, bull: 8 },
+      { black: 20, sugar: 10, bull: 6 },
+    ],
+  },
+  {
+    name: 'Damper', edges: ['N', 'E', 'S', 'W'], foods: 2,
+    pool: { sticks: 12, rocks: 9, leaves: 7 },
+    waves: [
+      { black: 20, sugar: 10, bull: 4 },
+      { black: 18, bull: 10 },
+      { black: 24, sugar: 12, bull: 8 },
+    ],
+  },
+  {
+    name: 'Anzac Biscuit', edges: ['N', 'E', 'S', 'W'], foods: 2,
+    pool: { sticks: 13, rocks: 10, leaves: 7 },
+    waves: [
+      { black: 22, sugar: 12, bull: 6 },
+      { black: 20, bull: 12 },
+      { black: 26, sugar: 14, bull: 10 },
+    ],
+  },
+  {
+    name: 'Pavlova Supreme', edges: ['N', 'E', 'S', 'W'], foods: 3,
+    pool: { sticks: 14, rocks: 11, leaves: 8 },
+    waves: [
+      { black: 24, sugar: 12, bull: 8 },
+      { black: 22, bull: 14 },
+      { black: 28, sugar: 16, bull: 12 },
+      { black: 30, sugar: 18, bull: 14 },
     ],
   },
 ];
@@ -300,7 +368,7 @@ const G = {
   tongs: 0,             // tongs charges available this level
   selected: null,       // 'stick'|'rock'|'leaf'|'spray'|'candle'|'coil'|'snip'|'tongs'
   orient: 0,            // stick: 0 = horizontal, 1 = vertical
-  food: 100,
+  foods: [],
   ants: [],
   crumbs: [],           // dropped crumbs {x, y (tile), size}
   effects: [],
@@ -892,7 +960,7 @@ function canPlaceAt(kind, x, y, orient) {
   const cells = kind === 'stick' ? stickCells(x, y, orient) : [[x, y]];
   for (const [cx, cy] of cells) {
     if (!inGrid(cx, cy)) return false;
-    if (cx === FOOD.x && cy === FOOD.y) return false; // food lives there
+    if (isFoodTile(cx, cy)) return false; // the plates live there
     if (G.grid[cy][cx]) return false;
   }
   return true;
@@ -985,10 +1053,13 @@ function findPath(sx, sy, gx, gy) {
 /* ------------------------------ ants ------------------------------ */
 
 function antGoalTile(ant) {
-  if (!ant.carrying) return { x: FOOD.x, y: FOOD.y };
+  if (!ant.carrying) {
+    const f = nearestFood(ant);
+    return { x: f.x, y: f.y };
+  }
   // Carriers run back the way they came: the rug tile they first stepped onto.
   if (ant.arrived) return { x: ant.arrived.x, y: ant.arrived.y };
-  return { x: FOOD.x, y: FOOD.y };
+  return { x: 5, y: 5 };
 }
 
 // CLIMB aim: sample the straight line to the goal in half-tile steps, skip any
@@ -1053,11 +1124,16 @@ function computeAntPath(ant) {
 
 function spawnAnt(type, marker) {
   const t = ANT_TYPES[type];
+  // campaign pressure ramp: later levels field tougher, quicker ants
+  const hpMult = 1 + G.levelIndex * 0.06;
+  const spMult = 1 + G.levelIndex * 0.03;
   const ant = {
-    type, hp: t.hp, maxhp: t.hp,
+    type, hp: Math.round(t.hp * hpMult), maxhp: Math.round(t.hp * hpMult),
+    speedScale: spMult,
     x: marker[0] + 0.5, y: marker[1] + 0.5,
     mode: 'PATH', path: null, wp: 0,
     carrying: 0,
+    owner: 0, // which plate a carried crumb came from
     slowFactor: 0, slowUntil: 0,
     animT: Math.random() * 2, frame: 0,
     face: 2, // 0=N 1=E 2=S 3=W (dominant travel axis)
@@ -1070,7 +1146,7 @@ function spawnAnt(type, marker) {
 
 function antSpeed(ant) {
   const t = ANT_TYPES[ant.type];
-  let sp = t.speed;
+  let sp = t.speed * (ant.speedScale || 1);
   const tx = Math.floor(ant.x), ty = Math.floor(ant.y);
   const k = inGrid(tx, ty) ? kindAt(tx, ty) : null;
   if (k === 'rock') sp *= t.rock;
@@ -1101,7 +1177,7 @@ function killAnt(ant) {
 function dropCrumb(ant) {
   const tx = clamp(Math.floor(ant.x), 0, GRID - 1);
   const ty = clamp(Math.floor(ant.y), 0, GRID - 1);
-  G.crumbs.push({ x: tx, y: ty, size: ant.carrying, taken: false });
+  G.crumbs.push({ x: tx, y: ty, size: ant.carrying, owner: ant.owner, taken: false });
   ant.carrying = 0;
   A.pluck();
 }
@@ -1112,15 +1188,17 @@ function crumbAt(x, y) {
 
 function bite(ant) {
   const t = ANT_TYPES[ant.type];
-  const size = Math.min(t.steal, G.food);
+  const f = nearestFood(ant);
+  const size = Math.min(t.steal, f.left);
   if (size <= 0) return;
-  G.food -= size;
+  f.left -= size;
   ant.carrying = size;
+  ant.owner = G.foods.indexOf(f);
   updateHUD(); // the food bar drops the instant a crumb is taken
   A.bite();
-  addEffect({ kind: 'bite', x: ant.x, y: ant.y, t: 0, dur: 0.35 });
-  computeAntPath(ant); // now retreat toward the nearest edge
-  if (G.food <= 0) endLevel();
+  addEffect({ kind: 'bite', x: ant.x, y: ant.y, from: { x: f.x + 0.5, y: f.y + 0.5 }, t: 0, dur: 0.35 });
+  computeAntPath(ant); // now retreat toward the arrival tile
+  if (totalFoodLeft() <= 0) endLevel();
 }
 
 // An ant has walked off the rug edge with a crumb: permanently lost —
@@ -1167,8 +1245,8 @@ function updateAnts(dt) {
       if (ant.wp >= ant.path.length) {
         // reached the goal tile (use post-move tile coords)
         const ptx = Math.floor(ant.x), pty = Math.floor(ant.y);
-        if (!ant.carrying && ptx === FOOD.x && pty === FOOD.y) {
-          bite(ant);
+        if (!ant.carrying) {
+          bite(ant); // the path ended on a food plate
         } else if (ant.carrying) {
           const g = antGoalTile(ant);
           if (g.x === ptx && g.y === pty) {
@@ -1189,15 +1267,16 @@ function updateAnts(dt) {
     } else {
       // CLIMB: committed climb — cross the obstacle mass in front of us and
       // emerge into the open space nearest the food on its far side.
-      const goal = ant.carrying ? antGoalTile(ant) : FOOD;
+      const goal = antGoalTile(ant); // food plate (or arrival tile when carrying)
       const aim = climbAimPoint(ant, goal.x + 0.5, goal.y + 0.5);
       const d = dist(ant.x, ant.y, aim.x, aim.y);
       if (d > 0.0001) {
         ant.x += ((aim.x - ant.x) / d) * move;
         ant.y += ((aim.y - ant.y) / d) * move;
       }
-      if (!ant.carrying && dist(ant.x, ant.y, FOOD_CENTER.x, FOOD_CENTER.y) < 0.3) {
-        bite(ant);
+      if (!ant.carrying) {
+        const g = antGoalTile(ant);
+        if (dist(ant.x, ant.y, g.x + 0.5, g.y + 0.5) < 0.3) bite(ant);
       } else if (ant.carrying) {
         // climbing carriers escape once they stand on their arrival tile
         // (climbing over it if the player walled it mid-retreat)
@@ -1235,6 +1314,7 @@ function updateAnts(dt) {
         const ci = G.crumbs.indexOf(cr);
         if (ci >= 0) G.crumbs.splice(ci, 1);
         ant.carrying = cr.size;
+        ant.owner = cr.owner | 0;
         A.pluck();
         computeAntPath(ant);
       }
@@ -1372,8 +1452,9 @@ function useTongs(x, y) {
   cr.taken = true;
   const ci = G.crumbs.indexOf(cr);
   if (ci >= 0) G.crumbs.splice(ci, 1);
-  G.food = Math.min(100, G.food + cr.size); // crumb back on the plate
-  addEffect({ kind: 'tong', fx: cr.x + 0.5, fy: cr.y + 0.5, size: cr.size, t: 0, dur: 0.5 });
+  const f = G.foods[cr.owner | 0] || G.foods[0]; // crumb back on its plate
+  f.left = Math.min(100, f.left + cr.size);
+  addEffect({ kind: 'tong', fx: cr.x + 0.5, fy: cr.y + 0.5, size: cr.size, from: { x: f.x + 0.5, y: f.y + 0.5 }, t: 0, dur: 0.5 });
   A.clickClick();
   updateHUD();
   return true;
@@ -1432,7 +1513,7 @@ function updateSpawns(dt) {
 // Cumulative high-water mark per level keeps replays from farming the shop.
 function waveAward() {
   const li = G.levelIndex;
-  const remaining = Math.round(clamp(G.food, 0, 100));
+  const remaining = foodPct();
   const cum = G.wavePaidThisPlay + remaining;
   const pay = Math.max(0, cum - (save.waveBank[li] | 0));
   save.waveBank[li] = Math.max(save.waveBank[li] | 0, cum);
@@ -1478,7 +1559,7 @@ function beginLevel(li) {
   G.crumbs = [];
   G.effects = [];
   G.queue = [];
-  G.food = 100;
+  G.foods = foodTilesFor(LEVELS[li].foods || 1).map(([x, y]) => ({ x, y, max: 100, left: 100 }));
   G.waveActive = false;
   G.selected = null;
   G.orient = 0;
@@ -1505,9 +1586,18 @@ function beginLevel(li) {
 function endLevel() {
   if (G.screen !== 'play') return;
   // crumbs still on the rug (or on cleared carriers' backs) were never
-  // permanently lost — they go home; only carried-off crumbs feed the heist
-  for (const cr of G.crumbs) G.food = Math.min(100, G.food + cr.size);
-  for (const a of G.ants) if (a.carrying) G.food = Math.min(100, G.food + a.carrying);
+  // permanently lost — they go home to their plate; only carried-off
+  // crumbs feed the heist
+  for (const cr of G.crumbs) {
+    const f = G.foods[cr.owner | 0] || G.foods[0];
+    f.left = Math.min(f.max, f.left + cr.size);
+  }
+  for (const a of G.ants) {
+    if (a.carrying) {
+      const f = G.foods[a.owner | 0] || G.foods[0];
+      f.left = Math.min(f.max, f.left + a.carrying);
+    }
+  }
   G.crumbs = [];
   G.ants = [];
   G.queue = [];
@@ -1515,7 +1605,7 @@ function endLevel() {
   G.waveActive = false;
 
   const li = G.levelIndex;
-  const pct = Math.round(clamp(G.food, 0, 100));
+  const pct = foodPct();
   const prev = save.best[li] === null ? 0 : save.best[li];
   const gain = Math.max(0, pct - prev); // high-water mark replay rule
   save.best[li] = Math.max(prev, pct);
@@ -1649,12 +1739,12 @@ function renderEffects() {
         drawSpr('hitSpark', contPx(px, py).x, contPx(px, py).y, { alpha: k });
       }
     } else if (e.kind === 'bite') {
-      const x = lerp(FOOD_CENTER.x, e.x, prog);
-      const y = lerp(FOOD_CENTER.y, e.y, prog) - Math.sin(prog * Math.PI) * 0.5;
+      const x = lerp(e.from.x, e.x, prog);
+      const y = lerp(e.from.y, e.y, prog) - Math.sin(prog * Math.PI) * 0.5;
       drawSpr('crumb_1', contPx(x, y).x, contPx(x, y).y, {});
     } else if (e.kind === 'tong') {
-      const x = lerp(e.fx, FOOD_CENTER.x, prog);
-      const y = lerp(e.fy, FOOD_CENTER.y, prog) - Math.sin(prog * Math.PI) * 0.9;
+      const x = lerp(e.fx, e.from.x, prog);
+      const y = lerp(e.fy, e.from.y, prog) - Math.sin(prog * Math.PI) * 0.9;
       drawSpr(`crumb_${crumbClass(e.size)}`, contPx(x, y).x, contPx(x, y).y, {});
       if (prog < 0.6) drawSpr('tongs_1', contPx(e.fx, e.fy).x, contPx(e.fx, e.fy).y, {});
     }
@@ -1831,10 +1921,12 @@ function renderFrame() {
   ctx.drawImage(bg, 0, 0);
   if (G.screen !== 'play') return;
   if (G.phase === 'setup') renderArrows();
-  // food plate (shrinks as crumbs are bitten off)
-  const stage = clamp(Math.round((G.food / 100) * 6), 0, 6);
-  const fp = contPx(FOOD_CENTER.x, FOOD_CENTER.y);
-  drawSpr(`plate_${stage}`, fp.x, fp.y, { shadow: true, shadowAlpha: 0.15, shadowDy: 1 });
+  // food plates (each shrinks as its own crumbs are bitten off)
+  for (const f of G.foods) {
+    const stage = clamp(Math.round((f.left / f.max) * 6), 0, 6);
+    const fp = contPx(f.x + 0.5, f.y + 0.5);
+    drawSpr(`plate_${stage}`, fp.x, fp.y, { shadow: true, shadowAlpha: 0.15, shadowDy: 1 });
+  }
   for (const cr of G.crumbs) {
     const cp = tileCenterPx(cr.x, cr.y);
     drawSpr(`crumb_${crumbClass(cr.size)}`, cp.x, cp.y, { shadow: true, shadowAlpha: 0.15, shadowDy: 1 });
@@ -1904,7 +1996,7 @@ canvas.addEventListener('pointerdown', (ev) => {
       toast('Towers can only be placed between waves.');
     } else if ((G.inv[sel] | 0) <= 0) {
       toast('None left in the tray.');
-    } else if (tx === FOOD.x && ty === FOOD.y) {
+    } else if (isFoodTile(tx, ty)) {
       toast('The food lives there!');
     } else {
       toast('Can\'t place that there.');
@@ -1923,6 +2015,11 @@ canvas.addEventListener('pointermove', (ev) => {
 
 canvas.addEventListener('pointerleave', () => { G.hover = null; G.mouse = null; });
 canvas.addEventListener('contextmenu', (ev) => ev.preventDefault());
+// belt & braces against mobile double-tap zoom (iOS Safari ignores
+// user-scalable=no, so swallow the events outright)
+canvas.addEventListener('dblclick', (ev) => ev.preventDefault());
+document.addEventListener('gesturestart', (ev) => ev.preventDefault());
+document.addEventListener('dblclick', (ev) => ev.preventDefault());
 
 window.addEventListener('keydown', (ev) => {
   if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
@@ -2017,7 +2114,7 @@ function updateHUD() {
   } else {
     $('#hud-wave-label').textContent = 'Choose a level';
   }
-  const food = Math.round(clamp(G.food, 0, 100));
+  const food = foodPct();
   $('#food-fill').style.width = `${food}%`;
   $('#food-val').textContent = `${food}%`;
   const heist = heistTotal();
