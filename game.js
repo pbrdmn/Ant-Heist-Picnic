@@ -885,6 +885,9 @@ function findPath(sx, sy, gx, gy) {
     const cx = cur % GRID, cy = Math.floor(cur / GRID);
     for (let d = 0; d < 4; d++) {
       const nx = cx + DX[d], ny = cy + DY[d];
+      // routing is rug-only: never expand off-grid neighbours (an off-grid
+      // index would also wrap around the flat array and fake a teleport edge)
+      if (!inGrid(nx, ny)) continue;
       if (!passable(nx, ny)) continue;
       const ni = ny * GRID + nx;
       const tent = gScore[cur] + 1;

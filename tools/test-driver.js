@@ -159,6 +159,18 @@
   ok(near.hp === hn - 28, 'spray aims its cone at the closest ant');
   ok(far.hp === hf, 'ants outside the aim sector are missed');
 
+  /* --- A* paths never teleport across the rug (wrap-index regression) --- */
+  beginLevel(0);
+  const pp = findPath(0, 5, 10, 5);
+  ok(Array.isArray(pp) && pp.length > 0, 'findPath returns a path edge-to-edge');
+  let adjacent = true;
+  let prev = { x: 0, y: 5 };
+  for (const t of pp) {
+    if (Math.abs(t.x - prev.x) + Math.abs(t.y - prev.y) !== 1) adjacent = false;
+    prev = t;
+  }
+  ok(adjacent, 'every path step is a 4-adjacent rug tile (no wrap teleport)');
+
   /* --- CLIMB aim: first open tile beyond the mass --- */
   beginLevel(0);
   G.inv.rock = 10;
