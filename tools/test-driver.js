@@ -180,7 +180,7 @@
   const aim2 = climbAimPoint({ x: 5.5, y: 0.5 }, 1.5, 1.5);
   ok(aim2.x === 1.5 && aim2.y === 1.5, 'climb aim = straight at goal when no mass ahead');
 
-  /* --- blocked spawn entry: ants enter via an open marker, never climb --- */
+  /* --- walled spawn entry: ants climb in rather than skipping the spawn --- */
   beginLevel(0);
   G.inv.stick = 5;
   placeItem('stick', 5, 0, 1); // wall off the middle entry
@@ -190,8 +190,8 @@
     step(1);
     for (const a of G.ants) if (a.mode === 'CLIMB') climbedBlocked = true;
   }
-  ok(!climbedBlocked, 'ants never climb while other entries are open');
-  ok(G.food < 100, 'redirected ants still reach the food (food ' + G.food + ')');
+  ok(climbedBlocked, 'ants climb in when their entry tile is walled');
+  ok(G.food < 100, 'climbing-in ants still reach the food (food ' + G.food + ')');
 
   /* --- all entries sealed: climb fallback still works --- */
   beginLevel(0);

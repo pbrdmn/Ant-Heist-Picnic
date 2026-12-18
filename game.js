@@ -1399,12 +1399,9 @@ function updateSpawns(dt) {
   if (G.spawnTimer <= 0) {
     const type = G.queue.shift();
     const markers = levelMarkers();
-    // enter through a marker whose rug entry tile is open — ants never climb
-    // just because their own entry happens to be walled off. If every entry is
-    // sealed, fall back to the round-robin marker (climb is then legitimate).
-    const open = markers.filter(([mx, my]) => passable(clamp(mx, 0, GRID - 1), clamp(my, 0, GRID - 1)));
-    const pool = open.length ? open : markers;
-    const marker = pool[G.spawnRR % pool.length];
+    // ants always enter at the round-robin marker — even when its entry tile
+    // is walled off they climb in rather than skipping the spawn
+    const marker = markers[G.spawnRR % markers.length];
     G.spawnRR++;
     spawnAnt(type, marker);
     G.spawnTimer = 0.7;
