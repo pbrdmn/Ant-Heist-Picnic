@@ -1,0 +1,69 @@
+# Ant Heist Picnic
+
+A complete, playable **cross-stitch maze tower defense** game — rendered entirely as large pixels where every pixel is an X-stitch on woven Aida fabric. Stop the ants from carrying crumbs off the picnic rug across a 5-level Aussie picnic campaign.
+
+**Live:** [ant-heist-picnic.netlify.app](https://ant-heist-picnic.netlify.app) · SPA/PWA, installable, fully offline-capable.
+
+## How to play
+
+- The **11×11 gingham rug** holds the food plate at its center. Ants invade from the grass border edges marked with red stitched arrows (varies by level).
+- **Setup phase:** freely place Sticks (1×2, rotatable), Rocks (ants climb them 2× slower than sticks) and Gum Leaves (walkable — ants cross at 50% speed), plus BBQ towers, then press **READY**.
+- **No cooldowns.** Full inventory upfront; obstacles can be moved **at any time** (even mid-wave — that's how gate-switch traps work). Towers may only be placed/unpicked **between waves**.
+- **Pathing AI:** ants follow 4-directional A* around obstacles. If you seal the rug completely, they switch to **Committed Climb** — a beeline over obstacles, locked in climb until they reach open ground again.
+- **Crumb relay:** an ant that reaches the plate detaches a crumb (10% / 5% / 25% by ant type) and retreats at 75% speed. Kill a carrier and it **drops** the crumb; the next empty-handed ant relays it. A crumb is only lost if it's carried **off the rug edge**. **BBQ Tongs** (consumable) zap a dropped crumb back to the plate.
+- **Towers:** Bug Spray Can (rotatable cone burst), Citronella Candle (aura + Tier-3 heat pulse), Mosquito Coil (slow aura). Tiers are global upgrades bought in the pre-level **Picnic Basket shop** with crumbs.
+- **Score** = % food remaining. Replays only pay the difference over your best. Every 1% lost feeds the ants' **Heist Meter** — reach 100/100 stolen crumbs and the picnic is ruined.
+
+### Controls
+
+| Input | Action |
+|---|---|
+| Click hoop → click rug | Place item |
+| `R` / Rotate button | Rotate sticks & spray cans |
+| Right-click / Snip tool | Unpick (instant refund) |
+| `1`–`7` | Select tray item |
+| `Space` / `Enter` / READY | Start wave |
+| `Esc` | Deselect |
+| `M` | Mute |
+| Speed chip | 1× / 2× |
+
+## Run locally
+
+No build step — it's plain HTML/CSS/JS:
+
+```sh
+python3 -m http.server 8080   # or any static server
+# open http://localhost:8080
+```
+
+(A service worker needs http(s), not `file://`, but the game runs fine from `file://` too.)
+
+## Deploy (Netlify)
+
+Static site, publish root `.`:
+
+- **Git:** connect the repo — `netlify.toml` already sets `publish = "."`, SW cache headers and the SPA fallback.
+- **Drag & drop:** zip the folder (excluding nothing — `tools/` is harmless) and drop it into Netlify, or `npx netlify deploy --prod --dir .`.
+
+## Project structure
+
+```
+index.html            app shell: HUD, canvas, hoop tray, modals
+style.css             stitched-fabric UI skin
+game.js               everything else: stitch renderer, A*/CLIMB AI,
+                      crumb relay, towers, waves, economy, audio, PWA boot
+manifest.webmanifest  PWA manifest
+sw.js                 service worker (cache-first app shell)
+icons/                generated PWA icons (ant on a plate, gingham)
+netlify.toml          Netlify config
+tools/make-icons.js   regenerates icons (pure node, no deps)
+tools/smoke-test.js   headless logic test harness (DOM stubs + VM)
+tools/test-driver.js  46 gameplay/economy assertions
+```
+
+## Dev tools
+
+```sh
+node tools/make-icons.js   # regenerate PWA icons
+node tools/smoke-test.js   # run the headless gameplay test suite
+```

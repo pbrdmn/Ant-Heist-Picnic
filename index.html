@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Ant Heist Picnic — Cross-Stitch Tower Defense</title>
+  <meta name="description" content="Stop the ants from raiding the picnic! A cross-stitch maze tower defense game.">
+  <meta name="theme-color" content="#C83E3B">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header id="hud">
+      <div class="hud-block hud-level">
+        <div id="hud-level-name">Ant Heist Picnic</div>
+        <div id="hud-wave-label">Choose a level</div>
+      </div>
+      <div class="hud-block hud-meters">
+        <div class="meter" id="food-meter" title="Food remaining on the plate">
+          <span class="meter-label">Food</span>
+          <div class="meter-bar"><div class="meter-fill" id="food-fill"></div></div>
+          <span class="meter-val" id="food-val">100%</span>
+        </div>
+        <div class="meter" id="heist-meter" title="Total crumbs stolen by the ants across the campaign">
+          <span class="meter-label">Heist</span>
+          <div class="meter-bar heist"><div class="meter-fill" id="heist-fill"></div></div>
+          <span class="meter-val" id="heist-val">0/100</span>
+        </div>
+      </div>
+      <div class="hud-block hud-right">
+        <div id="hud-crumbs" title="Crumbs — your currency">0 crumbs</div>
+        <div class="chip-row">
+          <button id="btn-speed" class="chip" title="Game speed">1&times;</button>
+          <button id="btn-mute" class="chip" title="Toggle sound">Sound: on</button>
+          <button id="btn-menu" class="chip" title="Back to level select">Menu</button>
+        </div>
+      </div>
+    </header>
+
+    <main id="board-wrap">
+      <canvas id="board" width="1040" height="1040" aria-label="Ant Heist Picnic game board"></canvas>
+    </main>
+
+    <footer id="tray">
+      <div id="hoops" aria-label="Inventory tray"></div>
+      <div id="tray-controls">
+        <button id="btn-rotate" class="chip big" title="Rotate (R)">Rotate</button>
+        <button id="btn-snip" class="chip big" title="Unpick tool (right-click)">Snip</button>
+        <button id="btn-ready" class="chip ready" title="Start the wave (Space)">READY</button>
+        <span id="wave-status" class="hidden"></span>
+      </div>
+    </footer>
+  </div>
+
+  <div id="toast" role="status"></div>
+  <div id="modal" class="hidden"><div id="modal-card"></div></div>
+
+  <script src="game.js"></script>
+</body>
+</html>
