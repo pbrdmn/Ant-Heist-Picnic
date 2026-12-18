@@ -159,6 +159,89 @@
   ok(near.hp === hn - 28, 'spray aims its cone at the closest ant');
   ok(far.hp === hf, 'ants outside the aim sector are missed');
 
+  /* --- CLIMB aim: first open tile beyond the mass --- */
+  beginLevel(0);
+  G.inv.rock = 10;
+  placeItem('rock', 4, 2); placeItem('rock', 5, 2); placeItem('rock', 6, 2);
+  const aim = climbAimPoint({ x: 5.5, y: 0.5 }, FOOD_CENTER.x, FOOD_CENTER.y);
+  ok(aim.x === 5.5 && aim.y === 3.5, 'climb aim = first open tile beyond the mass (got ' + aim.x + ',' + aim.y + ')');
+  const aim2 = climbAimPoint({ x: 5.5, y: 0.5 }, 1.5, 1.5);
+  ok(aim2.x === 1.5 && aim2.y === 1.5, 'climb aim = straight at goal when no mass ahead');
+
+  /* --- blocked spawn entry: ants enter via an open marker, never climb --- */
+  beginLevel(0);
+  G.inv.stick = 5;
+  placeItem('stick', 5, 0, 1); // wall off the middle entry
+  startWave();
+  let climbedBlocked = false;
+  for (let i = 0; i < 3000 && G.phase === 'wave'; i++) {
+    step(1);
+    for (const a of G.ants) if (a.mode === 'CLIMB') climbedBlocked = true;
+  }
+  ok(!climbedBlocked, 'ants never climb while other entries are open');
+  ok(G.food < 100, 'redirected ants still reach the food (food ' + G.food + ')');
+
+  /* --- all entries sealed: climb fallback still works --- */
+  beginLevel(0);
+  G.inv.stick = 5;
+  placeItem('stick', 3, 0, 1);
+  placeItem('stick', 5, 0, 1);
+  placeItem('stick', 7, 0, 1);
+  startWave();
+  let climbedSealed = false;
+  for (let i = 0; i < 3000 && G.phase === 'wave'; i++) {
+    step(1);
+    for (const a of G.ants) if (a.mode === 'CLIMB') climbedSealed = true;
+  }
+  ok(climbedSealed, 'with every entry sealed, ants fall back to climbing');
+  ok(G.food < 100, 'climbing ants still reach the food');
+
+  /* --- open rug: never climb (regression guard) --- */
+  beginLevel(0);
+  startWave();
+  let climbedOpen = false;
+  for (let i = 0; i < 3000 && G.phase === 'wave'; i++) {
+    step(1);
+    for (const a of G.ants) if (a.mode === 'CLIMB') climbedOpen = true;
+  }
+  ok(!climbedOpen, 'open rug: ants never enter CLIMB');
+
+  /* --- carriers exit through their arrival tile --- */
+  beginLevel(0);
+  spawnAnt('black', [3, -1]);
+  const ret = G.ants[0];
+  for (let i = 0; i < 600 && !ret.arrived; i++) step(1);
+  ok(ret.arrived && ret.arrived.x === 3 && ret.arrived.y === 0, 'ant records its arrival tile (3,0)');
+  for (let i = 0; i < 150; i++) step(1);
+  ret.carrying = 10;
+  computeAntPath(ret);
+  let exitX = null;
+  for (let i = 0; i < 1200 && G.ants.length; i++) {
+    step(1);
+    if (G.ants.length && G.ants[0].mode === 'ESCAPE' && exitX === null) exitX = G.ants[0].x;
+  }
+  ok(exitX !== null && Math.abs(exitX - 3.5) < 0.4,
+    'carrier escapes through its arrival column (x=' + (exitX === null ? 'n/a' : exitX.toFixed(1)) + ')');
+
+  /* --- walled exit tile: climb over it, escape the same spot --- */
+  beginLevel(0);
+  spawnAnt('black', [3, -1]);
+  const ret2 = G.ants[0];
+  for (let i = 0; i < 600 && !ret2.arrived; i++) step(1);
+  for (let i = 0; i < 150; i++) step(1);
+  G.inv.stick = 5;
+  placeItem('stick', 3, 0, 1); // wall off the arrival tile mid-retreat
+  ret2.carrying = 10;
+  computeAntPath(ret2);
+  let climbedWalled = false, exitX2 = null;
+  for (let i = 0; i < 1200 && G.ants.length; i++) {
+    step(1);
+    if (G.ants.length && G.ants[0].mode === 'CLIMB') climbedWalled = true;
+    if (G.ants.length && G.ants[0].mode === 'ESCAPE' && exitX2 === null) exitX2 = G.ants[0].x;
+  }
+  ok(climbedWalled, 'walled exit tile forces a short climb');
+  ok(exitX2 !== null && Math.abs(exitX2 - 3.5) < 0.4, 'and the ant still escapes through the same spot');
+
   /* --- carrier escape --- */
   beginLevel(0);
   spawnAnt('black', [5, -1]);

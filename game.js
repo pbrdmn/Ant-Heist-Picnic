@@ -896,13 +896,34 @@ function findPath(sx, sy, gx, gy) {
 
 function antGoalTile(ant) {
   if (!ant.carrying) return { x: FOOD.x, y: FOOD.y };
-  // nearest outer edge of the rug (x=0, x=10, y=0, y=10)
-  const dN = ant.y, dS = GRID - ant.y, dW = ant.x, dE = GRID - ant.x;
-  const m = Math.min(dN, dS, dW, dE);
-  if (m === dN) return { x: clamp(Math.floor(ant.x), 0, GRID - 1), y: 0 };
-  if (m === dS) return { x: clamp(Math.floor(ant.x), 0, GRID - 1), y: GRID - 1 };
-  if (m === dW) return { x: 0, y: clamp(Math.floor(ant.y), 0, GRID - 1) };
-  return { x: GRID - 1, y: clamp(Math.floor(ant.y), 0, GRID - 1) };
+  // Carriers run back the way they came: the rug tile they first stepped onto.
+  if (ant.arrived) return { x: ant.arrived.x, y: ant.arrived.y };
+  return { x: FOOD.x, y: FOOD.y };
+}
+
+// CLIMB aim: sample the straight line to the goal in half-tile steps, skip any
+// contiguous run of obstacle tiles ("the mass"), and aim at the first open tile
+// beyond it — the open space nearest the food that the climb reaches. With no
+// mass ahead, aim straight at the goal.
+function climbAimPoint(ant, goalX, goalY) {
+  const d = dist(ant.x, ant.y, goalX, goalY);
+  if (d < 0.05) return { x: goalX, y: goalY };
+  const steps = Math.max(4, Math.ceil(d * 2));
+  let inMass = false;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = lerp(ant.x, goalX, t), y = lerp(ant.y, goalY, t);
+    const tx = Math.floor(x), ty = Math.floor(y);
+    if (!inGrid(tx, ty)) {
+      if (inMass) return { x: tx + 0.5, y: ty + 0.5 };
+      continue;
+    }
+    const k = kindAt(tx, ty);
+    const blocked = k === 'stick' || k === 'rock' || k === 'spray' || k === 'candle' || k === 'coil';
+    if (blocked) { inMass = true; continue; }
+    if (inMass) return { x: tx + 0.5, y: ty + 0.5 };
+  }
+  return { x: goalX, y: goalY };
 }
 
 function escapeDirFor(g) {
@@ -912,16 +933,32 @@ function escapeDirFor(g) {
   return { dx: 1, dy: 0 };
 }
 
+// Begin escaping through a rug-edge tile: align with the tile's centre on the
+// cross axis so the carrier leaves through the middle of the same spot it
+// arrived at (instead of grazing a tile boundary).
+function enterEscape(ant, g) {
+  ant.mode = 'ESCAPE';
+  ant.escDir = escapeDirFor(g);
+  if (ant.escDir.dy) ant.x = g.x + 0.5;
+  else ant.y = g.y + 0.5;
+}
+
 // (Re)compute an ant's route. Called on spawn, on grid changes, and when a
 // climbing ant steps off an obstacle onto open ground (commitment release).
 function computeAntPath(ant) {
   const tx = Math.floor(ant.x), ty = Math.floor(ant.y);
+  const onGrid = inGrid(tx, ty);
   const sx = clamp(tx, 0, GRID - 1), sy = clamp(ty, 0, GRID - 1);
   if (!passable(sx, sy)) { ant.mode = 'CLIMB'; ant.path = null; return; }
   const goal = antGoalTile(ant);
   const p = findPath(sx, sy, goal.x, goal.y);
-  if (p) { ant.mode = 'PATH'; ant.path = p; ant.wp = 0; }
-  else { ant.mode = 'CLIMB'; ant.path = null; } // sealed: committed climb
+  if (p) {
+    ant.mode = 'PATH';
+    // ants on the grass border enter straight through their own entry tile
+    // first (no corner-cutting), so their arrival tile is the marker's tile
+    ant.path = onGrid ? p : [{ x: sx, y: sy }, ...p];
+    ant.wp = 0;
+  } else { ant.mode = 'CLIMB'; ant.path = null; } // sealed: committed climb
 }
 
 function spawnAnt(type, marker) {
@@ -1038,8 +1075,7 @@ function updateAnts(dt) {
         } else if (ant.carrying) {
           const g = antGoalTile(ant);
           if (g.x === ptx && g.y === pty) {
-            ant.mode = 'ESCAPE';
-            ant.escDir = escapeDirFor(g);
+            enterEscape(ant, g);
             ant.path = null;
           } else {
             computeAntPath(ant);
@@ -1054,29 +1090,24 @@ function updateAnts(dt) {
       ant.y += ant.escDir.dy * move;
       if (ant.y < -0.6 || ant.y > GRID + 0.6 || ant.x < -0.6 || ant.x > GRID + 0.6) escapeAnt(ant);
     } else {
-      // CLIMB: committed Euclidean beeline over obstacles toward the goal
-      let targetX, targetY;
-      if (ant.carrying) {
-        const g = antGoalTile(ant);
-        targetX = g.x + 0.5; targetY = g.y + 0.5;
-      } else {
-        targetX = FOOD_CENTER.x; targetY = FOOD_CENTER.y;
-      }
-      const d = dist(ant.x, ant.y, targetX, targetY);
+      // CLIMB: committed climb — cross the obstacle mass in front of us and
+      // emerge into the open space nearest the food on its far side.
+      const goal = ant.carrying ? antGoalTile(ant) : FOOD;
+      const aim = climbAimPoint(ant, goal.x + 0.5, goal.y + 0.5);
+      const d = dist(ant.x, ant.y, aim.x, aim.y);
       if (d > 0.0001) {
-        ant.x += ((targetX - ant.x) / d) * move;
-        ant.y += ((targetY - ant.y) / d) * move;
+        ant.x += ((aim.x - ant.x) / d) * move;
+        ant.y += ((aim.y - ant.y) / d) * move;
       }
       if (!ant.carrying && dist(ant.x, ant.y, FOOD_CENTER.x, FOOD_CENTER.y) < 0.3) {
         bite(ant);
       } else if (ant.carrying) {
-        // climbing carriers still need to exit the rug
+        // climbing carriers escape once they stand on their arrival tile
+        // (climbing over it if the player walled it mid-retreat)
         const g = antGoalTile(ant);
         const ptx = Math.floor(ant.x), pty = Math.floor(ant.y);
-        if (inGrid(ptx, pty) && ((g.y === 0 && pty <= 0) || (g.y === GRID - 1 && pty >= GRID - 1) ||
-            (g.x === 0 && ptx <= 0) || (g.x === GRID - 1 && ptx >= GRID - 1))) {
-          ant.mode = 'ESCAPE';
-          ant.escDir = escapeDirFor(g);
+        if (inGrid(ptx, pty) && ptx === g.x && pty === g.y) {
+          enterEscape(ant, g);
         }
       }
       // Commitment rule: only re-evaluate when standing on open ground or a
@@ -1089,8 +1120,11 @@ function updateAnts(dt) {
       ant.lastTile = nowTile;
     }
 
-    // crumb relay: an empty-handed ant stepping onto a dropped crumb picks it up
+    // record the rug tile the ant first stepped onto — carriers exit here
     const px_ = Math.floor(ant.x), py_ = Math.floor(ant.y);
+    if (!ant.arrived && inGrid(px_, py_)) ant.arrived = { x: px_, y: py_ };
+
+    // crumb relay: an empty-handed ant stepping onto a dropped crumb picks it up
     if (!ant.carrying && inGrid(px_, py_)) {
       const cr = crumbAt(px_, py_);
       if (cr) {
@@ -1282,7 +1316,12 @@ function updateSpawns(dt) {
   if (G.spawnTimer <= 0) {
     const type = G.queue.shift();
     const markers = levelMarkers();
-    const marker = markers[G.spawnRR % markers.length];
+    // enter through a marker whose rug entry tile is open — ants never climb
+    // just because their own entry happens to be walled off. If every entry is
+    // sealed, fall back to the round-robin marker (climb is then legitimate).
+    const open = markers.filter(([mx, my]) => passable(clamp(mx, 0, GRID - 1), clamp(my, 0, GRID - 1)));
+    const pool = open.length ? open : markers;
+    const marker = pool[G.spawnRR % pool.length];
     G.spawnRR++;
     spawnAnt(type, marker);
     G.spawnTimer = 0.7;
