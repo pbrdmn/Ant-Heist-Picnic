@@ -400,6 +400,28 @@ function renderMap(map, pal) {
   return cv;
 }
 
+// Light 3/4 perspective: give a sprite thickness by drawing its silhouette
+// shifted down in dark thread beneath the top face. Only the strip below the
+// sprite's bottom edge stays visible, reading as an object's side/depth.
+function extrudeSprite(cv, depth) {
+  if (depth <= 0) return cv;
+  const out = makeCanvas(cv.width, cv.height + depth * S);
+  const c = out.getContext('2d');
+  const side = makeCanvas(cv.width, cv.height);
+  const sc = side.getContext('2d');
+  sc.drawImage(cv, 0, depth * S);
+  sc.globalCompositeOperation = 'source-in';
+  sc.fillStyle = 'rgba(42,30,22,0.92)';
+  sc.fillRect(0, 0, side.width, side.height);
+  c.drawImage(side, 0, 0);
+  c.drawImage(cv, 0, 0);
+  return out;
+}
+
+// extrusion depth (in stitches) per sprite key — keeps top faces anchored on
+// their tile when the taller canvas is blitted
+const EXTD = {};
+
 // Rotate a square sprite canvas by k*90 degrees (keeps pixels aligned).
 function rotateSprite(cv, k) {
   if (k % 4 === 0) return cv;
@@ -626,26 +648,58 @@ function buildCoil(tier) {
 
 // --- food plate (shrinks with remaining food), crumbs, arrows, tongs ---
 
+const PLATE_SPRINKLES = [[-3, -2, '#e05a6a'], [2, -3, '#f2c14e'], [0, 1, '#7fb069'], [3, 2, '#e05a6a'], [-2, 3, '#f2c14e']];
+
+// 3/4-view picnic plate: elliptical top face with a pedestal side, plus a
+// raised food blob (own side wall, sprinkles on top) so the heist goal reads
+// clearly at a glance.
 function buildPlate(stage) {
   const cv = makeCanvas(20 * S, 20 * S);
   const c = cv.getContext('2d');
+  const cx = 9.5, cy = 10.5;
+  // plate top face (ellipse = perspective)
   for (let y = 0; y < 20; y++) {
     for (let x = 0; x < 20; x++) {
-      const d = Math.hypot(x - 9.5, y - 9.5);
-      if (d <= 8.4) stitch(c, x, y, d > 7.1 ? '#e0d4bd' : '#fff8ef');
+      const dx = (x - cx) / 8.6, dy = (y - cy) / 5.2;
+      const d = dx * dx + dy * dy;
+      if (d <= 1) stitch(c, x, y, d > 0.78 ? '#e0d4bd' : '#fff8ef');
     }
   }
+  // pedestal side: two stitch rows under the disc silhouette
+  for (let x = 1; x < 20; x++) {
+    const t = (x - cx) / 8.6;
+    if (Math.abs(t) > 0.98) continue;
+    const yb = Math.round(cy + 5.2 * Math.sqrt(1 - t * t));
+    for (let k = 1; k <= 2; k++) {
+      if (yb + k < 20) stitch(c, x, yb + k, k === 2 ? '#c9bba1' : '#e0d4bd');
+    }
+  }
+  // raised food blob: side wall first, then top face
   const r = 1 + stage * 1.02;
-  const sprinkles = [[-3, -2, '#e05a6a'], [2, -3, '#f2c14e'], [0, 1, '#7fb069'], [3, 2, '#e05a6a'], [-2, 3, '#f2c14e']];
-  for (let y = 0; y < 20; y++) {
-    for (let x = 0; x < 20; x++) {
-      const d = Math.hypot(x - 9.5, y - 9.5);
-      if (d <= r) stitch(c, x, y, d > r - 1.1 ? '#e8d9a8' : '#f7ecc8');
+  const by = cy - 1.6;
+  const ry = r * 0.62 + 0.3;
+  for (let x = 1; x < 20; x++) {
+    const t = (x - cx) / (r + 0.4);
+    if (Math.abs(t) > 0.98) continue;
+    const yb = Math.round(by + ry * Math.sqrt(1 - t * t));
+    for (let k = 1; k <= 2; k++) {
+      if (yb + k < 20) stitch(c, x, yb + k, '#d9c49a');
     }
   }
+  for (let y = 0; y < 20; y++) {
+    for (let x = 0; x < 20; x++) {
+      const dx = (x - cx) / (r + 0.4), dy = (y - by) / ry;
+      const d = dx * dx + dy * dy;
+      if (d <= 1) stitch(c, x, y, d > 0.72 ? '#e8d9a8' : '#f7ecc8');
+    }
+  }
+  // sprinkles sit on the blob's top face
   if (stage >= 3) {
-    for (const [ox, oy, col] of sprinkles) {
-      if (Math.hypot(ox, oy) <= r - 1.2) { stitch(c, 9 + ox, 9 + oy, col); stitch(c, 10 + ox, 10 + oy, col); }
+    for (const [ox, oy, col] of PLATE_SPRINKLES) {
+      const sy = Math.round(by + oy * 0.62);
+      if (Math.hypot(ox / (r + 0.4), (sy - by) / ry) <= 0.8) {
+        stitch(c, 9 + ox, sy, col); stitch(c, 10 + ox, sy, col);
+      }
     }
   }
   return cv;
@@ -736,19 +790,30 @@ function buildAtlas() {
       for (let face = 1; face <= 3; face++) atlas.set(`ant_${type}_${f}_${face}`, rotateSprite(base, face));
     }
   }
-  spr('stick0', buildStickH);
-  spr('stick1', buildStickV);
-  spr('rock', buildRock);
+  // placed objects get a stitched side (thickness) for readability; leaves and
+  // ants stay flat — they lie on / walk on the fabric
+  const stickH = extrudeSprite(buildStickH(), 2); EXTD.stick0 = 2;
+  const stickV = extrudeSprite(buildStickV(), 2); EXTD.stick1 = 2;
+  atlas.set('stick0', stickH);
+  atlas.set('stick1', stickV);
+  atlas.set('rock', extrudeSprite(buildRock(), 3)); EXTD.rock = 3;
   spr('leaf', buildLeaf);
   for (let t = 1; t <= 3; t++) {
     const base = buildSpray(t);
-    atlas.set(`spray_t${t}_0`, base);
-    for (let f = 1; f <= 3; f++) atlas.set(`spray_t${t}_${f}`, rotateSprite(base, f));
-    atlas.set(`candle_t${t}`, buildCandle(t));
-    atlas.set(`coil_t${t}`, buildCoil(t));
+    // rotate first, then extrude, so the side always sits at the bottom
+    atlas.set(`spray_t${t}_0`, extrudeSprite(base, 2)); EXTD[`spray_t${t}_0`] = 2;
+    for (let f = 1; f <= 3; f++) {
+      atlas.set(`spray_t${t}_${f}`, extrudeSprite(rotateSprite(base, f), 2));
+      EXTD[`spray_t${t}_${f}`] = 2;
+    }
+    atlas.set(`candle_t${t}`, extrudeSprite(buildCandle(t), 2)); EXTD[`candle_t${t}`] = 2;
+    atlas.set(`coil_t${t}`, extrudeSprite(buildCoil(t), 2)); EXTD[`coil_t${t}`] = 2;
   }
   for (let s = 0; s <= 6; s++) spr(`plate_${s}`, () => buildPlate(s));
-  for (let k = 0; k <= 2; k++) spr(`crumb_${k}`, () => buildCrumb(k));
+  for (let k = 0; k <= 2; k++) {
+    atlas.set(`crumb_${k}`, extrudeSprite(buildCrumb(k), 1));
+    EXTD[`crumb_${k}`] = 1;
+  }
   const arrow = buildArrow();
   for (let r = 0; r < 4; r++) spr(`arrow_${r}`, () => rotateSprite(arrow, r));
   spr('tongs_0', () => buildTongs(false));
@@ -1444,9 +1509,11 @@ function drawSpr(key, cx, cy, opts = {}) {
   if (!img) return;
   const scale = opts.scale || 1;
   const w = img.width * scale, h = img.height * scale;
-  // quantize to the stitch grid for the chunky pixel feel
+  // quantize to the stitch grid for the chunky pixel feel; raised sprites are
+  // shifted up by half their extrusion so the top face stays on the tile
+  const dep = EXTD[key] || 0;
   const x = Math.round((cx - w / 2) / S) * S;
-  const y = Math.round((cy - h / 2) / S) * S;
+  const y = Math.round((cy - h / 2) / S) * S - (dep / 2) * S;
   const alpha = opts.alpha === undefined ? 1 : opts.alpha;
   if (opts.shadow) {
     const sh = shadowOf(key);
@@ -1596,8 +1663,9 @@ function renderStatic() {
     if (!img) continue;
     const ctr = itemCenter(it);
     const p = contPx(ctr.x, ctr.y);
+    const dep = EXTD[key] || 0;
     const x = Math.round((p.x - img.width / 2) / S) * S;
-    const y = Math.round((p.y - img.height / 2) / S) * S;
+    const y = Math.round((p.y - img.height / 2) / S) * S - (dep / 2) * S;
     c.globalAlpha = 0.18;
     c.drawImage(shadowOf(key), x + S, y + 2 * S, img.width, img.height);
     c.globalAlpha = 1;
