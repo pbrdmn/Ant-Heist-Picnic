@@ -74,25 +74,65 @@
   startWave();
   for (let i = 0; i < 9000 && !save.played[0]; i++) step(1);
   ok(save.played[0] === true, 'level marked played');
-  ok(save.best[0] === 0, 'undefended run scores 0%');
-  ok(heistTotal() === 100, 'heist meter hits 100 → grand heist');
+  ok(save.best[0] === 20, 'undefended run banks 20% (wave-2 carriers returned at level end)');
+  ok(heistTotal() === 60, 'heist = 80 escaped minus 20 reclaimed by the new best');
 
-  /* --- redemption: replay pays the difference only --- */
-  save.crumbs = 0;
+  /* --- per-wave awards: full remaining %, cumulative high-water --- */
+  resetSave();
   beginLevel(0);
+  G.food = 90;
+  waveAward();
+  ok(save.crumbs === 90 && save.waveBank[0] === 90, 'first wave pays full remaining % (90)');
+  G.food = 50;
+  waveAward();
+  ok(save.crumbs === 140, 'cumulative bank grows: 90 + 50 = 140');
+  beginLevel(0);
+  G.food = 90;
+  waveAward();
+  ok(save.crumbs === 140, 'worse replay banks nothing new');
+  beginLevel(0);
+  G.food = 95;
+  waveAward();
+  G.food = 60;
+  waveAward();
+  ok(save.crumbs === 155, 'improved replay pays the cumulative delta (15)');
+
+  /* --- heist: rises when a crumb leaves the rug, reclaimed on best-% --- */
+  resetSave();
+  beginLevel(0);
+  spawnAnt('black', [5, -1]);
+  const ha = G.ants[0];
+  ha.carrying = 10;
+  ha.x = 5.5; ha.y = 0.5;
+  ha.mode = 'ESCAPE';
+  ha.escDir = { dx: 0, dy: -1 };
+  for (let i = 0; i < 300 && G.ants.length; i++) step(1);
+  ok(save.heist === 10, 'heist rises by 10 when a crumb is carried off');
   G.food = 70;
   endLevel();
-  ok(save.best[0] === 70, 'best improved 0 → 70');
-  ok(save.crumbs === 70, 'payout = difference (70 crumbs)');
-  ok(heistTotal() === 30, 'heist meter dropped to 30');
+  ok(save.heist === 0, 'beating the 0% best reclaims the heist (delta 70 → floor 0)');
 
-  /* --- worse replay pays nothing, best unchanged --- */
-  save.crumbs = 100;
+  /* --- old saves migrate heist from the best-% formula --- */
+  localStorage.setItem('antHeistPicnic.v1', JSON.stringify({
+    best: [50, null, null, null, null],
+    played: [true, false, false, false, false],
+    crumbs: 5,
+  }));
+  loadSave();
+  ok(save.heist === 50, 'migrated heist = Σ(100 − best) for played levels');
+  ok(save.waveBank.length === 5 && save.waveBank[0] === 0, 'waveBank migrated');
+  resetSave();
+
+  /* --- mid-level purchases apply to the live rug --- */
+  save.crumbs = 500;
   beginLevel(0);
-  G.food = 40;
-  endLevel();
-  ok(save.best[0] === 70, 'worse run does not lower best');
-  ok(save.crumbs === 100, 'no payout for worse run');
+  const spray2ndItem = SHOP_ITEMS.find((i) => i.id === 'spray2nd');
+  ok(buyShopItem(spray2ndItem) === true && G.inv.spray === 2 && save.sprayOwned === 2, '2nd can syncs into the tray');
+  const sprayT2Item = SHOP_ITEMS.find((i) => i.id === 'spray2');
+  ok(buyShopItem(sprayT2Item) === true && save.sprayTier === 2, 'tier purchase upgrades globally');
+  const tongsItem3 = SHOP_ITEMS.find((i) => i.id === 'tongs');
+  ok(buyShopItem(tongsItem3) === true && G.tongs === 1 && save.tongs === 1, 'tongs charge syncs');
+  ok(buyShopItem(spray2ndItem) === false, 'cap still enforced mid-level');
 
   /* --- crumb relay: drop, pickup --- */
   beginLevel(0);
@@ -120,6 +160,7 @@
   ok(useTongs(3, 3) === false, 'tongs cannot be used with 0 charges');
 
   /* --- spray tower cone damage --- */
+  save.sprayTier = 1; // isolate from mid-level purchase test
   beginLevel(0);
   placeItem('spray', 5, 2, 2); // facing south
   const can = G.items.find((i) => i.kind === 'spray');
@@ -267,6 +308,7 @@
 
   /* --- shop rules --- */
   save.crumbs = 500;
+  save.sprayOwned = 1; save.sprayTier = 1; save.tongs = 0; // isolate from mid-level test
   const tongsItem = SHOP_ITEMS.find((i) => i.id === 'tongs');
   ok(tongsItem.avail(save) && save.crumbs >= tongsItem.price, 'tongs purchasable');
   save.crumbs -= tongsItem.price; tongsItem.buy(save);

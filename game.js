@@ -55,13 +55,15 @@ const ANT_TYPES = {
 /* ------------------------------ levels ------------------------------ */
 // Waves are {type: count} maps; spawn queue is round-robin interleaved.
 
+// Waves ramp up across the campaign: later levels add waves and heavier
+// mixes so the per-wave crumb bank has to fund upgrades.
 const LEVELS = [
   {
     name: 'Fairy Bread', edges: ['N'],
     pool: { sticks: 5, rocks: 3, leaves: 3 },
     waves: [
       { black: 8 },
-      { black: 10, sugar: 4 },
+      { black: 12, sugar: 4 },
     ],
   },
   {
@@ -69,7 +71,8 @@ const LEVELS = [
     pool: { sticks: 6, rocks: 4, leaves: 4 },
     waves: [
       { black: 10, sugar: 4 },
-      { black: 12, bull: 2 },
+      { black: 12, sugar: 4 },
+      { black: 10, sugar: 6, bull: 2 },
     ],
   },
   {
@@ -77,8 +80,9 @@ const LEVELS = [
     pool: { sticks: 7, rocks: 5, leaves: 4 },
     waves: [
       { black: 14, sugar: 6 },
-      { black: 10, bull: 4 },
-      { black: 8, sugar: 8 }, // 16 mixed
+      { black: 12, bull: 4 },
+      { black: 14, sugar: 8 },
+      { black: 12, bull: 6 },
     ],
   },
   {
@@ -86,8 +90,9 @@ const LEVELS = [
     pool: { sticks: 8, rocks: 6, leaves: 5 },
     waves: [
       { black: 16, sugar: 8 },
-      { black: 12, bull: 6 },
+      { black: 14, bull: 6 },
       { black: 10, sugar: 10, bull: 5 }, // 20 mixed + 5 bull
+      { black: 18, sugar: 8, bull: 4 },
     ],
   },
   {
@@ -97,6 +102,7 @@ const LEVELS = [
       { sugar: 20 },
       { black: 18, bull: 6 },
       { black: 12, sugar: 12, bull: 8 }, // 24 mixed + 8 bull
+      { black: 20, sugar: 10, bull: 8 },
     ],
   },
 ];
@@ -232,6 +238,8 @@ function defaultSave() {
     candleOwned: 0, candleTier: 1,
     coilOwned: 0, coilTier: 1,
     tongs: 0,                  // consumable charges (persist between levels)
+    waveBank: [0, 0, 0, 0, 0], // best cumulative crumbs banked per level
+    heist: 0,                  // incremental permanent losses (crumbs carried off)
     muted: false,
     speed: 1,
   };
@@ -244,10 +252,19 @@ function loadSave() {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
+      const hadHeist = typeof parsed.heist === 'number';
       save = Object.assign(defaultSave(), parsed);
       // basic sanity
       if (!Array.isArray(save.best) || save.best.length !== 5) save.best = [null, null, null, null, null];
       if (!Array.isArray(save.played) || save.played.length !== 5) save.played = [false, false, false, false, false];
+      if (!Array.isArray(save.waveBank) || save.waveBank.length !== 5) save.waveBank = [0, 0, 0, 0, 0];
+      // old saves: heist starts from the previous best-% formula
+      if (!hadHeist) {
+        save.heist = 0;
+        for (let i = 0; i < 5; i++) {
+          if (save.played[i] && save.best[i] !== null) save.heist += 100 - save.best[i];
+        }
+      }
     }
   } catch (e) {
     console.warn('Save load failed, using defaults', e);
@@ -264,13 +281,10 @@ function resetSave() {
   persistSave();
 }
 
-// Ant Heist Meter: every 1% of food lost on a level's best run = 1 stolen crumb.
+// Ant Heist Meter: incremental — rises the moment a crumb is carried off the
+// rug (unrecoverable), and falls when you beat your best end-% (redemption).
 function heistTotal() {
-  let total = 0;
-  for (let i = 0; i < 5; i++) {
-    if (save.played[i] && save.best[i] !== null) total += 100 - save.best[i];
-  }
-  return Math.min(100, total);
+  return Math.min(100, save.heist);
 }
 
 /* ------------------------------ game state ------------------------------ */
@@ -294,6 +308,7 @@ const G = {
   spawnTimer: 0,
   spawnRR: 0,
   speed: 1,
+  wavePaidThisPlay: 0,
   time: 0,
   hover: null,          // {x, y} rug tile under cursor
   mouse: null,          // {px, py} canvas pixels
@@ -1101,18 +1116,23 @@ function bite(ant) {
   if (size <= 0) return;
   G.food -= size;
   ant.carrying = size;
+  updateHUD(); // the food bar drops the instant a crumb is taken
   A.bite();
   addEffect({ kind: 'bite', x: ant.x, y: ant.y, t: 0, dur: 0.35 });
   computeAntPath(ant); // now retreat toward the nearest edge
   if (G.food <= 0) endLevel();
 }
 
-// An ant has walked off the rug edge with a crumb: permanently lost.
+// An ant has walked off the rug edge with a crumb: permanently lost —
+// the Heist Meter rises right now.
 function escapeAnt(ant) {
   ant.dead = true;
+  save.heist += ant.carrying;
+  persistSave();
   const i = G.ants.indexOf(ant);
   if (i >= 0) G.ants.splice(i, 1);
   A.stash();
+  updateHUD();
 }
 
 function updateAnts(dt) {
@@ -1408,10 +1428,32 @@ function updateSpawns(dt) {
   }
 }
 
+// After each wave: bank crumbs equal to the food % remaining at wave end.
+// Cumulative high-water mark per level keeps replays from farming the shop.
+function waveAward() {
+  const li = G.levelIndex;
+  const remaining = Math.round(clamp(G.food, 0, 100));
+  const cum = G.wavePaidThisPlay + remaining;
+  const pay = Math.max(0, cum - (save.waveBank[li] | 0));
+  save.waveBank[li] = Math.max(save.waveBank[li] | 0, cum);
+  G.wavePaidThisPlay = cum;
+  save.crumbs += pay;
+  persistSave();
+  updateHUD();
+  if (pay > 0) {
+    A.win();
+    toast(`Wave cleared — +${pay} crumbs banked (${remaining}% food remaining).`);
+  } else {
+    A.pluck();
+    toast(`Wave cleared — ${remaining}% food remaining (best cumulative bank: ${save.waveBank[li]}).`);
+  }
+}
+
 function checkWaveEnd() {
   if (G.phase !== 'wave') return;
   if (G.queue.length === 0 && G.ants.length === 0) {
     G.waveActive = false;
+    waveAward();
     G.waveIndex++;
     const level = LEVELS[G.levelIndex];
     if (G.waveIndex >= level.waves.length) {
@@ -1452,6 +1494,7 @@ function beginLevel(li) {
     coil: save.coilOwned,
   };
   G.tongs = save.tongs;
+  G.wavePaidThisPlay = 0;
   G.bgDirty = true;
   buildTray();
   updateHUD();
@@ -1461,8 +1504,10 @@ function beginLevel(li) {
 
 function endLevel() {
   if (G.screen !== 'play') return;
-  // crumbs still lying on the rug were never permanently lost — they go home
+  // crumbs still on the rug (or on cleared carriers' backs) were never
+  // permanently lost — they go home; only carried-off crumbs feed the heist
   for (const cr of G.crumbs) G.food = Math.min(100, G.food + cr.size);
+  for (const a of G.ants) if (a.carrying) G.food = Math.min(100, G.food + a.carrying);
   G.crumbs = [];
   G.ants = [];
   G.queue = [];
@@ -1475,7 +1520,8 @@ function endLevel() {
   const gain = Math.max(0, pct - prev); // high-water mark replay rule
   save.best[li] = Math.max(prev, pct);
   save.played[li] = true;
-  save.crumbs += gain;
+  // crumbs were banked per wave; beating your best end-% reclaims heist
+  save.heist = Math.max(0, save.heist - gain);
   persistSave();
 
   const heist = heistTotal();
@@ -2071,8 +2117,27 @@ function showMenuModal() {
   updateHUD();
 }
 
-function showShopModal(li) {
-  G.screen = 'shop';
+// Buy a shop item: price check, purchase, persist, and (mid-level) sync the
+// live tray inventory so purchases apply to the current rug immediately.
+function buyShopItem(item) {
+  if (!item.avail(save) || save.crumbs < item.price) return false;
+  save.crumbs -= item.price;
+  item.buy(save);
+  persistSave();
+  if (G.screen === 'play') {
+    if (item.id === 'tongs') G.tongs = save.tongs;
+    else if (item.id === 'spray2nd') G.inv.spray++;
+    else if (item.id === 'candle') G.inv.candle++;
+    else if (item.id === 'coil') G.inv.coil++;
+    buildTray();
+  }
+  updateHUD();
+  A.thwip();
+  return true;
+}
+
+function showShopModal(li, midLevel) {
+  if (!midLevel) G.screen = 'shop';
   showModal((card) => {
     const lv = LEVELS[li];
     card.appendChild(el('h1', null, `Picnic Basket — ${lv.name}`));
@@ -2088,12 +2153,7 @@ function showShopModal(li) {
       row.appendChild(info);
       row.appendChild(el('div', 'sr-price', `${item.price}c`));
       const b = button(null, 'Buy', () => {
-        if (!item.avail(save) || save.crumbs < item.price) return;
-        save.crumbs -= item.price;
-        item.buy(save);
-        persistSave();
-        A.thwip();
-        showShopModal(li); // re-render
+        if (buyShopItem(item)) showShopModal(li, midLevel); // re-render
       });
       b.disabled = !item.avail(save) || save.crumbs < item.price;
       row.appendChild(b);
@@ -2101,8 +2161,12 @@ function showShopModal(li) {
     }
     card.appendChild(list);
     const actions = el('div', 'modal-actions');
-    actions.appendChild(button('chip', 'Back', () => showMenuModal()));
-    actions.appendChild(button('chip ready', 'Start picnic', () => { A.resume(); beginLevel(li); }));
+    if (midLevel) {
+      actions.appendChild(button('chip ready', 'Back to rug', () => { closeModal(); updateHUD(); }));
+    } else {
+      actions.appendChild(button('chip', 'Back', () => showMenuModal()));
+      actions.appendChild(button('chip ready', 'Start picnic', () => { A.resume(); beginLevel(li); }));
+    }
     card.appendChild(actions);
   });
   updateHUD();
@@ -2117,10 +2181,12 @@ function showLevelEndModal(pct, gain, prev) {
     card.appendChild(el('div', 'score-big', `${pct}%`));
     card.appendChild(el('p', null, `Food saved on ${lv.name}.`));
     if (gain > 0) {
-      card.appendChild(el('p', null, `New best! +${gain} crumbs earned (previous best: ${prev}%).`));
+      card.appendChild(el('p', null, `New best! Reclaimed ${gain} stolen crumbs from the Heist Meter (previous best: ${prev}%).`));
     } else {
-      card.appendChild(el('p', null, `No improvement — best remains ${Math.max(prev, pct)}%. Replays only pay the difference.`));
+      card.appendChild(el('p', null, `No improvement — best remains ${Math.max(prev, pct)}%.`));
     }
+    card.appendChild(el('p', null,
+      `Crumbs banked this run: ${G.wavePaidThisPlay} (best cumulative: ${save.waveBank[G.levelIndex]}).`));
     card.appendChild(el('p', null, `Ant Heist Meter: ${heist}/100 stolen crumbs.`));
     if (allDone) {
       card.appendChild(el('div', 'heist-note',
@@ -2203,6 +2269,12 @@ function init() {
   $('#btn-menu').addEventListener('click', () => {
     if (G.screen === 'play' && G.waveActive && !confirm('Abandon the current wave? Progress on this level will be lost.')) return;
     showMenuModal();
+  });
+  $('#btn-shop').addEventListener('click', () => {
+    A.resume();
+    if (G.screen !== 'play') { toast('Pick a level first.'); return; }
+    if (G.phase !== 'setup') { toast('The shop opens between waves.'); return; }
+    showShopModal(G.levelIndex, true);
   });
   $('#btn-rotate').addEventListener('click', () => { A.resume(); rotateSel(); });
   $('#btn-snip').addEventListener('click', () => { A.resume(); selectItem('snip'); });
