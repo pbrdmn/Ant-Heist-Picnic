@@ -11,7 +11,7 @@ A complete, playable **cross-stitch maze tower defense** game — rendered entir
 - **No cooldowns.** Full inventory upfront; obstacles can be moved **at any time** (even mid-wave — that's how gate-switch traps work). Towers may only be placed/unpicked **between waves**.
 - **Pathing AI:** ants follow 4-directional A* around obstacles. If you seal the rug completely, they switch to **Committed Climb** — a beeline over obstacles, locked in climb until they reach open ground again.
 - **Crumb relay:** an ant that reaches the plate detaches a crumb (10% / 5% / 25% by ant type) and retreats at 75% speed. Kill a carrier and it **drops** the crumb; the next empty-handed ant relays it. A crumb is only lost if it's carried **off the rug edge**. **BBQ Tongs** (consumable) zap a dropped crumb back to the plate.
-- **Towers:** Bug Spray Can (rotatable cone burst), Citronella Candle (aura + Tier-3 heat pulse), Mosquito Coil (slow aura). Tiers are global upgrades bought in the pre-level **Picnic Basket shop** with crumbs.
+- **Towers:** Bug Spray Can (directional burst that auto-aims at the closest ant in range), Citronella Candle (aura + Tier-3 heat pulse), Mosquito Coil (slow aura). Tiers are global upgrades bought in the pre-level **Picnic Basket shop** with crumbs.
 - **Score** = % food remaining. Replays only pay the difference over your best. Every 1% lost feeds the ants' **Heist Meter** — reach 100/100 stolen crumbs and the picnic is ruined.
 
 ### Controls
@@ -19,7 +19,7 @@ A complete, playable **cross-stitch maze tower defense** game — rendered entir
 | Input | Action |
 |---|---|
 | Click hoop → click rug | Place item |
-| `R` / Rotate button | Rotate sticks & spray cans |
+| `R` / Rotate button | Rotate sticks (horizontal ↔ vertical) |
 | Right-click / Snip tool | Unpick (instant refund) |
 | `1`–`7` | Select tray item |
 | `Space` / `Enter` / READY | Start wave |

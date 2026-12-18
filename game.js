@@ -112,16 +112,16 @@ const EDGE_ARROW = { N: 1, E: 2, S: 3, W: 0 }; // rotation index (see sprites)
 
 /* ------------------------------ towers ------------------------------ */
 // Tiers are global per type (bought once in the shop, apply to all towers).
-// Spray cone: T1 = 3 tiles straight ahead ("3x1 forward line");
-// T2 = the 3 + both flank tiles at distance 1 (wider cone); T3 = double burst.
+// Spray is a directional turret: it auto-aims at the closest ant in range and
+// bursts in a cone sector toward it. T2 widens the cone; T3 double-bursts.
 
 const TOWER_DEFS = {
   spray: {
     name: 'Bug Spray Can',
     tiers: [
-      { dmg: 28, cd: 1.6, double: false },
-      { dmg: 34, cd: 1.6, double: false },
-      { dmg: 28, cd: 1.6, double: true }, // 2 x 28
+      { dmg: 28, cd: 1.6, range: 3.0, half: 0.35, double: false }, // ~±20° narrow line
+      { dmg: 34, cd: 1.6, range: 3.0, half: 0.61, double: false }, // ~±35° wider cone
+      { dmg: 28, cd: 1.6, range: 3.0, half: 0.61, double: true },  // 2 x 28
     ],
   },
   candle: {
@@ -162,7 +162,7 @@ const SHOP_ITEMS = [
   },
   {
     id: 'spray2', label: 'Bug Spray Tier 2', price: 100,
-    desc: 'Wider cone, 34 dmg per burst.',
+    desc: 'Wider cone (±35°), 34 dmg per burst.',
     avail: (s) => s.sprayTier === 1,
     buy: (s) => { s.sprayTier = 2; },
     status: (s) => `Tier ${s.sprayTier}`,
@@ -284,7 +284,7 @@ const G = {
   inv: {},              // this-level inventory counts
   tongs: 0,             // tongs charges available this level
   selected: null,       // 'stick'|'rock'|'leaf'|'spray'|'candle'|'coil'|'snip'|'tongs'
-  orient: 0,            // stick: 0 = horizontal, 1 = vertical; spray: facing 0=N,1=E,2=S,3=W
+  orient: 0,            // stick: 0 = horizontal, 1 = vertical
   food: 100,
   ants: [],
   crumbs: [],           // dropped crumbs {x, y (tile), size}
@@ -367,11 +367,16 @@ function makeCanvas(w, h) {
 }
 
 // Draw one X-stitch at stitch-grid coords (x, y); scale = px per stitch.
+// A solid thread base fills the cell first (so sprites read opaque, like real
+// cross-stitch coverage), with the X strokes on top for stitch texture.
 function stitch(c, x, y, color, scale = S, seed = 0) {
   const j = (hash2(x + seed * 131, y + seed * 197) - 0.5) * 0.16;
-  c.strokeStyle = shade(color, j);
-  c.lineWidth = Math.max(1, scale * 0.34);
-  const p = scale * 0.14;
+  c.fillStyle = shade(color, j * 0.5);
+  c.fillRect(x * scale, y * scale, scale + 0.5, scale + 0.5);
+  const k = (hash2(x * 5 + seed * 7, y * 3 + 11) - 0.5) * 0.3;
+  c.strokeStyle = shade(color, k);
+  c.lineWidth = Math.max(1, scale * 0.4);
+  const p = scale * 0.12;
   c.beginPath();
   c.moveTo(x * scale + p, y * scale + p);
   c.lineTo((x + 1) * scale - p, (y + 1) * scale - p);
@@ -809,8 +814,9 @@ function canPlaceAt(kind, x, y, orient) {
 function placeItem(kind, x, y, orient) {
   const it = {
     id: G.nextItemId++, kind, x, y,
-    orient: kind === 'spray' ? orient : (kind === 'stick' ? orient : 0),
+    orient: kind === 'stick' ? orient : 0,
     cd: 0, pulseCd: 0,
+    aim: -Math.PI / 2, // spray default facing: north
   };
   G.items.push(it);
   for (const [cx, cy] of itemCells(it)) G.grid[cy][cx] = it;
@@ -1117,39 +1123,67 @@ function repathAll() {
 
 /* ------------------------------ towers ------------------------------ */
 
-const FACING_DIR = [[0, -1], [1, 0], [0, 1], [-1, 0]]; // N, E, S, W
+function towerTier(kind) { return kind === 'spray' ? save.sprayTier : kind === 'candle' ? save.candleTier : save.coilTier; }
 
-function sprayConeTiles(it) {
-  const tier = save.sprayTier;
-  const [dx, dy] = FACING_DIR[it.orient];
-  const px = -dy, py = dx; // perpendicular
-  const tiles = [];
-  for (let d = 1; d <= 3; d++) tiles.push({ x: it.x + dx * d, y: it.y + dy * d });
-  if (tier >= 2) {
-    tiles.push({ x: it.x + px, y: it.y + py });
-    tiles.push({ x: it.x - px, y: it.y - py });
-  }
-  return tiles.filter((t) => inGrid(t.x, t.y));
+function angleDiff(a, b) {
+  let d = a - b;
+  while (d > Math.PI) d -= 2 * Math.PI;
+  while (d < -Math.PI) d += 2 * Math.PI;
+  return Math.abs(d);
 }
 
-function towerTier(kind) { return kind === 'spray' ? save.sprayTier : kind === 'candle' ? save.candleTier : save.coilTier; }
+// Is an ant inside the spray's aim sector (range + half-angle cone)?
+function inSpraySector(ant, cx, cy, aim, tier) {
+  const dx = ant.x - cx, dy = ant.y - cy;
+  const d = Math.hypot(dx, dy);
+  if (d > tier.range + 0.25) return false;
+  if (d < 0.4) return true; // ant standing on the can itself
+  return angleDiff(Math.atan2(dy, dx), aim) <= tier.half;
+}
+
+// Rug tiles covered by a sector — used for hover/preview highlights.
+function sectorTiles(cx, cy, aim, half, range) {
+  const tiles = [];
+  for (let y = Math.floor(cy - range); y <= Math.ceil(cy + range); y++) {
+    for (let x = Math.floor(cx - range); x <= Math.ceil(cx + range); x++) {
+      if (!inGrid(x, y)) continue;
+      const dx = x + 0.5 - cx, dy = y + 0.5 - cy;
+      const d = Math.hypot(dx, dy);
+      if (d > range + 0.25) continue;
+      if (d < 0.4 || angleDiff(Math.atan2(dy, dx), aim) <= half) tiles.push({ x, y });
+    }
+  }
+  return tiles;
+}
 
 function updateTowers(dt) {
   for (const it of G.items) {
     if (it.kind === 'spray') {
       it.cd -= dt;
       if (it.cd <= 0) {
-        const tiles = sprayConeTiles(it);
-        const hits = G.ants.filter((a) => !a.dead && tiles.some((t) => t.x === Math.floor(a.x) && t.y === Math.floor(a.y)));
-        if (hits.length) {
-          const tier = TOWER_DEFS.spray.tiers[save.sprayTier - 1];
-          for (const a of hits) damageAnt(a, tier.dmg);
-          if (tier.double) for (const a of hits.slice()) damageAnt(a, tier.dmg);
-          addEffect({ kind: 'puff', tiles, dir: FACING_DIR[it.orient], t: 0, dur: 0.35 });
-          A.hiss();
-          it.cd = tier.cd;
+        const tier = TOWER_DEFS.spray.tiers[save.sprayTier - 1];
+        const cx = it.x + 0.5, cy = it.y + 0.5;
+        // aim at the closest ant in range, then burst toward it
+        let best = null, bd = Infinity;
+        for (const a of G.ants) {
+          if (a.dead) continue;
+          const d = dist(a.x, a.y, cx, cy);
+          if (d <= tier.range && d < bd) { bd = d; best = a; }
+        }
+        if (best) {
+          it.aim = Math.atan2(best.y - cy, best.x - cx);
+          const hits = G.ants.filter((a) => !a.dead && inSpraySector(a, cx, cy, it.aim, tier));
+          if (hits.length) {
+            for (const a of hits) damageAnt(a, tier.dmg);
+            if (tier.double) for (const a of hits.slice()) damageAnt(a, tier.dmg);
+            addEffect({ kind: 'puff', x: cx, y: cy, aim: it.aim, half: tier.half, r: tier.range, t: 0, dur: 0.35 });
+            A.hiss();
+            it.cd = tier.cd;
+          } else {
+            it.cd = 0.1; // target slipped out of the sector; re-check soon
+          }
         } else {
-          it.cd = 0.1; // keep checking soon; no placement cooldowns exist anywhere
+          it.cd = 0.1; // no targets in range
         }
       }
     } else if (it.kind === 'candle') {
@@ -1416,16 +1450,14 @@ function renderEffects() {
     const k = clamp(1 - e.t / e.dur, 0, 1);
     const prog = clamp(e.t / e.dur, 0, 1);
     if (e.kind === 'puff') {
-      const [dx, dy] = e.dir;
-      for (let i = 0; i < e.tiles.length; i++) {
-        const t = e.tiles[i];
-        for (let p = 0; p < 3; p++) {
-          const jx = (hash2(i * 13 + p * 7, e.id % 997) - 0.5) * 0.5;
-          const jy = (hash2(p * 5 + i, (e.id % 613) + 1) - 0.5) * 0.5;
-          const px = t.x + 0.5 + dx * prog * 0.9 + jx;
-          const py = t.y + 0.5 + dy * prog * 0.9 + jy;
-          drawSpr('puff', contPx(px, py).x, contPx(px, py).y, { alpha: k * 0.9, scale: 1 + prog * 0.7 });
-        }
+      // directional burst: puffs fly outward inside the aim sector
+      const n = 14;
+      for (let i = 0; i < n; i++) {
+        const a = e.aim + (hash2(i, e.id % 31) - 0.5) * 2 * e.half;
+        const rr = e.r * (0.2 + 0.8 * prog);
+        const px = e.x + Math.cos(a) * rr + (hash2(i + 5, e.id % 57) - 0.5) * 0.3;
+        const py = e.y + Math.sin(a) * rr + (hash2(i + 9, e.id % 89) - 0.5) * 0.3;
+        drawSpr('puff', contPx(px, py).x, contPx(px, py).y, { alpha: k * 0.9, scale: 1 + prog * 0.7 });
       }
     } else if (e.kind === 'ring') {
       const r = e.r * (0.35 + 0.65 * prog);
@@ -1468,7 +1500,7 @@ function itemSpriteKey(it) {
   if (it.kind === 'stick') return `stick${it.orient}`;
   if (it.kind === 'rock') return 'rock';
   if (it.kind === 'leaf') return 'leaf';
-  if (it.kind === 'spray') return `spray_t${save.sprayTier}_${it.orient}`;
+  if (it.kind === 'spray') return `spray_t${save.sprayTier}_0`;
   if (it.kind === 'candle') return `candle_t${save.candleTier}`;
   if (it.kind === 'coil') return `coil_t${save.coilTier}`;
   return 'rock';
@@ -1569,7 +1601,10 @@ function highlightRadius(cx, cy, r, color) {
 
 function highlightTowerArea(it) {
   if (it.kind === 'spray') {
-    for (const t of sprayConeTiles(it)) highlightTile(t.x, t.y, 'rgba(255,255,255,0.22)');
+    const tier = TOWER_DEFS.spray.tiers[save.sprayTier - 1];
+    for (const t of sectorTiles(it.x + 0.5, it.y + 0.5, it.aim, tier.half, tier.range)) {
+      highlightTile(t.x, t.y, 'rgba(255,255,255,0.22)');
+    }
   } else {
     const def = it.kind === 'candle'
       ? TOWER_DEFS.candle.tiers[towerTier('candle') - 1]
@@ -1613,7 +1648,8 @@ function renderPreview() {
   drawSpr(key, p.x, p.y, { alpha: 0.6 });
 
   if (sel === 'spray') {
-    for (const t of sprayConeTiles({ x: h.x, y: h.y, orient: G.orient })) {
+    const tier = TOWER_DEFS.spray.tiers[save.sprayTier - 1];
+    for (const t of sectorTiles(h.x + 0.5, h.y + 0.5, -Math.PI / 2, tier.half, tier.range)) {
       highlightTile(t.x, t.y, 'rgba(255,255,255,0.25)');
     }
   } else if (sel === 'candle' || sel === 'coil') {
@@ -1660,7 +1696,7 @@ function selectItem(kind) {
     G.selected = null;
   } else {
     G.selected = kind;
-    if (kind === 'stick' || kind === 'spray') G.orient = 0;
+    if (kind === 'stick') G.orient = 0;
   }
   updateHUD();
 }
@@ -1668,7 +1704,6 @@ function selectItem(kind) {
 function rotateSel() {
   if (G.screen !== 'play') return;
   if (G.selected === 'stick') G.orient = G.orient ? 0 : 1;
-  else if (G.selected === 'spray') G.orient = (G.orient + 1) % 4;
   else { toast('That item doesn\'t rotate.'); return; }
   A.thwip();
   updateHUD();
@@ -1745,7 +1780,7 @@ const TRAY_ITEMS = [
   { kind: 'stick', label: 'Sticks (1x2, rotatable)' },
   { kind: 'rock', label: 'Rocks (slow climbers 2x more)' },
   { kind: 'leaf', label: 'Gum Leaves (ants walk over at 50% speed)' },
-  { kind: 'spray', label: 'Bug Spray Can (rotatable cone)' },
+  { kind: 'spray', label: 'Bug Spray Can (auto-aims at closest ant)' },
   { kind: 'candle', label: 'Citronella Candle (aura)' },
   { kind: 'coil', label: 'Mosquito Coil (slow aura)' },
   { kind: 'tongs', label: 'BBQ Tongs (grab dropped crumbs)' },

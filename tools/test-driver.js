@@ -129,7 +129,7 @@
   target.x = 5.5; target.y = 3.5; // tile (5,3) — inside the cone
   const hp0 = target.hp;
   updateTowers(0.016);
-  ok(target.hp === hp0 - 28, 'spray T1 deals 28 dmg in the 3-forward line');
+  ok(target.hp === hp0 - 28, 'spray T1 deals 28 dmg to ants in the burst radius');
   ok(can.cd > 1, 'spray burst re-arms its 1.6s cycle');
   spawnAnt('black', [5, -1]);
   const side = G.ants[1];
@@ -137,11 +137,27 @@
   const hp1 = side.hp;
   can.cd = 0;
   updateTowers(0.016);
-  ok(side.hp === hp1, 'ants outside the cone are untouched');
+  ok(side.hp === hp1, 'ants outside the burst radius are untouched');
   target.hp = 10;
   can.cd = 0;
   updateTowers(0.016);
   ok(G.ants.indexOf(target) === -1, 'a spray burst can kill an ant in the cone');
+
+  /* --- spray auto-aims at the closest ant --- */
+  beginLevel(0);
+  placeItem('spray', 2, 2);
+  const turret = G.items.find((i) => i.kind === 'spray');
+  turret.cd = 0;
+  spawnAnt('black', [5, -1]);
+  const near = G.ants[0];
+  near.x = 3.5; near.y = 2.5; // east of the can, d = 1.0
+  spawnAnt('black', [5, -1]);
+  const far = G.ants[1];
+  far.x = 2.5; far.y = 4.5;   // south of the can, d = 2.0 (in range, wrong side)
+  const hn = near.hp, hf = far.hp;
+  updateTowers(0.016);
+  ok(near.hp === hn - 28, 'spray aims its cone at the closest ant');
+  ok(far.hp === hf, 'ants outside the aim sector are missed');
 
   /* --- carrier escape --- */
   beginLevel(0);
